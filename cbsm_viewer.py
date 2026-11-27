@@ -488,9 +488,17 @@ class CBSmViewer:
     # ---------- 绘图 ----------
 
     def _draw(self):
-        """完整重绘"""
+        """完整重绘 — 仅加载数据时调用"""
         if self.data is None:
             return
+
+        # 先移除旧 colorbar，再 clear axes，避免空间被反复挤占
+        if self.cb is not None:
+            try:
+                self.cb.ax.remove()
+            except Exception:
+                pass
+            self.cb = None
 
         self.ax.clear()
 
@@ -509,15 +517,7 @@ class CBSmViewer:
         self.ax.set_ylabel('频率 (MHz)')
         self.ax.set_title('CBSm 太阳射电动态频谱')
 
-        # X 轴刻度: 时间标签
-        self._update_time_ticks()
-
-        # 颜色条
-        if self.cb is not None:
-            try:
-                self.cb.ax.remove()
-            except Exception:
-                pass
+        # 颜色条 (仅创建一次)
         self.cb = self.fig.colorbar(self.im, ax=self.ax, label='强度 (SFU)')
 
         # 应用范围
@@ -526,7 +526,21 @@ class CBSmViewer:
         if self.ylim:
             self.ax.set_ylim(self.ylim)
 
+        # X 轴刻度: 时间标签
+        self._update_time_ticks()
+
         self.fig.tight_layout()
+        self.canvas.draw_idle()
+
+    def _update_view(self):
+        """轻量刷新 — 只改 xlim/ylim 和刻度，不重建图像"""
+        if self.im is None:
+            return
+        if self.xlim:
+            self.ax.set_xlim(self.xlim)
+        if self.ylim:
+            self.ax.set_ylim(self.ylim)
+        self._update_time_ticks()
         self.canvas.draw_idle()
 
     def _update_time_ticks(self):
@@ -568,14 +582,14 @@ class CBSmViewer:
         if self.extent is None:
             return
         self.xlim = (self.extent[0], self.extent[1])
-        self._draw()
+        self._update_view()
         self._update_range_labels()
 
     def full_freq_range(self):
         if self.extent is None:
             return
         self.ylim = (self.extent[2], self.extent[3])
-        self._draw()
+        self._update_view()
         self._update_range_labels()
 
     def reset_view(self):
@@ -584,7 +598,7 @@ class CBSmViewer:
         self.xlim = (self.extent[0], self.extent[1])
         self.ylim = (self.extent[2], self.extent[3])
         self.auto_range()
-        self._draw()
+        self._update_view()
         self._update_range_labels()
 
     # ---------- 鼠标交互 ----------
@@ -655,9 +669,8 @@ class CBSmViewer:
             self.xlim = (self.xlim[0] + dx, self.xlim[1] + dx)
             self.ylim = (self.ylim[0] + dy, self.ylim[1] + dy)
 
-        self._draw()
+        self._update_view()
         self._update_range_labels()
-        self.canvas.draw_idle()
         self.is_dragging = False
         self.drag_start = None
         self.tool_hint_var.set("")
@@ -707,9 +720,8 @@ class CBSmViewer:
         self.xlim = (xc - (xc - xl) * scale, xc + (xh - xc) * scale)
         self.ylim = (yc - (yc - yl) * scale, yc + (yh - yc) * scale)
 
-        self._draw()
+        self._update_view()
         self._update_range_labels()
-        self.canvas.draw_idle()
 
     # ---------- 保存图像 ----------
 
