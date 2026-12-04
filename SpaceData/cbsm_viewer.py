@@ -293,13 +293,37 @@ class CBSmViewer:
         ttk.Button(range_frame, text="自动范围 (5%-95%)", command=self.auto_range).pack(fill=tk.X, pady=(5, 0))
         ttk.Button(range_frame, text="重置范围", command=self.reset_range).pack(fill=tk.X)
 
-        # 时间范围显示
+        # 时间范围控制 (滑块+输入框)
         time_frame = ttk.LabelFrame(ctrl, text="时间范围", padding="5")
         time_frame.pack(fill=tk.X, pady=5)
 
         ttk.Label(time_frame, text="当前显示:").pack(anchor=tk.W)
         self.time_range_label = ttk.Label(time_frame, text="—", wraplength=220, justify=tk.LEFT)
         self.time_range_label.pack(fill=tk.X)
+
+        # 开始时间
+        ttk.Label(time_frame, text="开始:").pack(anchor=tk.W)
+        tstart_row = ttk.Frame(time_frame)
+        tstart_row.pack(fill=tk.X)
+        self.tstart_var = tk.StringVar()
+        self.tstart_scale = ttk.Scale(tstart_row, from_=0, to=1, orient=tk.HORIZONTAL,
+                                      command=self._on_tslider_changed)
+        self.tstart_scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.tstart_entry = ttk.Entry(tstart_row, width=10, textvariable=self.tstart_var)
+        self.tstart_entry.pack(side=tk.LEFT, padx=(3, 0))
+        self.tstart_entry.bind('<Return>', self._on_time_entry_changed)
+
+        # 结束时间
+        ttk.Label(time_frame, text="结束:").pack(anchor=tk.W)
+        tend_row = ttk.Frame(time_frame)
+        tend_row.pack(fill=tk.X)
+        self.tend_var = tk.StringVar()
+        self.tend_scale = ttk.Scale(tend_row, from_=0, to=1, orient=tk.HORIZONTAL,
+                                    command=self._on_tslider_changed)
+        self.tend_scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.tend_entry = ttk.Entry(tend_row, width=10, textvariable=self.tend_var)
+        self.tend_entry.pack(side=tk.LEFT, padx=(3, 0))
+        self.tend_entry.bind('<Return>', self._on_time_entry_changed)
 
         ttk.Button(time_frame, text="全时间范围", command=self.full_time_range).pack(fill=tk.X, pady=(5, 0))
         ttk.Button(time_frame, text="重置全部视图", command=self.reset_view).pack(fill=tk.X)
@@ -321,7 +345,8 @@ class CBSmViewer:
             "• 左键拖动: 框选缩放区域\n"
             "• 右键拖动: 框选平移\n"
             "• 滑块/输入: 调节数值范围\n"
-            "• 双击: 重置视图\n"
+            "• 时间滑块: 拖动调时间范围\n"
+            "• 时间输入框: 输入 HH:MM:SS\n"
             "• 滚轮: 缩放"
         )
         ttk.Label(hint_frame, text=hints, wraplength=220, justify=tk.LEFT).pack(fill=tk.X)
@@ -403,6 +428,9 @@ class CBSmViewer:
         # 自动数值范围
         self.auto_range()
 
+        # 同步时间滑块
+        self._sync_time_sliders()
+
         # 绘图
         self._draw()
         messagebox.showinfo("成功",
@@ -476,6 +504,89 @@ class CBSmViewer:
         if self.im is not None:
             self.im.set_clim(self.vmin, self.vmax)
             self.canvas.draw_idle()
+
+    # ---------- 时间范围控件 ----------
+
+    def _sync_time_sliders(self):
+        """同步时间滑块的范围和位置"""
+        if self.time_s is None:
+            return
+        t0 = float(self.time_s[0])
+        t1 = float(self.time_s[-1])
+        self.tstart_scale.config(from_=t0, to=t1)
+        self.tend_scale.config(from_=t0, to=t1)
+        self._set_time_ui(self.xlim[0], self.xlim[1])
+
+    def _set_time_ui(self, t_start, t_end):
+        """设置时间控件的显示值"""
+        # 滑块
+        self.tstart_var.set(t_start)
+        self.tend_var.set(t_end)
+        # 输入框: 显示可读的时间字符串
+        self._time_to_entry(t_start, self.tstart_var)
+        self._time_to_entry(t_end, self.tend_var)
+
+    def _time_to_entry(self, t_sec, var):
+        """将当天秒转为 HH:MM:SS 字符串填入输入框"""
+        # 尝试找最接近的时间标签
+        idx = int(np.clip(np.searchsorted(self.time_s, t_sec), 0, len(self.time_s) - 1))
+        var.set(self.time_labels[idx])
+
+    def _on_tslider_changed(self, value=None):
+        """时间滑块拖动时回调"""
+        try:
+            t_start = float(self.tstart_var.get())
+            t_end = float(self.tend_var.get())
+            if t_end <= t_start:
+                t_end = t_start + 1.0
+                self.tend_var.set(t_end)
+            self.xlim = (t_start, t_end)
+            self._update_view()
+            self._update_range_labels()
+            # 更新输入框显示
+            self._time_to_entry(t_start, self.tstart_var)
+            self._time_to_entry(t_end, self.tend_var)
+        except ValueError:
+            pass
+
+    def _on_time_entry_changed(self, event=None):
+        """时间输入框回车回调"""
+        try:
+            # 尝试解析 HH:MM:SS 格式
+            s1 = self.tstart_var.get().strip()
+            s2 = self.tend_var.get().strip()
+            t_start = self._parse_time_str(s1)
+            t_end = self._parse_time_str(s2)
+            if t_end <= t_start:
+                t_end = t_start + 1.0
+            self.xlim = (t_start, t_end)
+            self._update_view()
+            self._update_range_labels()
+            # 更新滑块位置
+            self.tstart_var.set(t_start)
+            self.tend_var.set(t_end)
+        except ValueError:
+            # 如果解析失败，尝试当作秒数处理
+            try:
+                t_start = float(s1)
+                t_end = float(s2)
+                if t_end <= t_start:
+                    t_end = t_start + 1.0
+                self.xlim = (t_start, t_end)
+                self._update_view()
+                self._update_range_labels()
+                self._time_to_entry(t_start, self.tstart_var)
+                self._time_to_entry(t_end, self.tend_var)
+            except ValueError:
+                messagebox.showerror("错误", "时间格式应为 HH:MM:SS 或秒数")
+
+    def _parse_time_str(self, s):
+        """将 HH:MM:SS 转为当天秒"""
+        parts = s.replace('.', ':').split(':')
+        h = int(parts[0])
+        m = int(parts[1]) if len(parts) > 1 else 0
+        sec = float(parts[2]) if len(parts) > 2 else 0
+        return h * 3600 + m * 60 + sec
 
     # ---------- 颜色表 ----------
 
@@ -582,6 +693,7 @@ class CBSmViewer:
         if self.extent is None:
             return
         self.xlim = (self.extent[0], self.extent[1])
+        self._set_time_ui(self.xlim[0], self.xlim[1])
         self._update_view()
         self._update_range_labels()
 
@@ -598,6 +710,7 @@ class CBSmViewer:
         self.xlim = (self.extent[0], self.extent[1])
         self.ylim = (self.extent[2], self.extent[3])
         self.auto_range()
+        self._set_time_ui(self.xlim[0], self.xlim[1])
         self._update_view()
         self._update_range_labels()
 
@@ -671,6 +784,7 @@ class CBSmViewer:
 
         self._update_view()
         self._update_range_labels()
+        self._set_time_ui(self.xlim[0], self.xlim[1])
         self.is_dragging = False
         self.drag_start = None
         self.tool_hint_var.set("")
@@ -722,6 +836,7 @@ class CBSmViewer:
 
         self._update_view()
         self._update_range_labels()
+        self._set_time_ui(self.xlim[0], self.xlim[1])
 
     # ---------- 保存图像 ----------
 
